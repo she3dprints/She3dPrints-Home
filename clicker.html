@@ -57,32 +57,60 @@ function centered(g){const c=g.clone();c.computeVertexNormals();c.center();retur
 function loadSTL(file){return new Promise((resolve,reject)=>loader.load(MODEL_DIR+file,g=>resolve(centered(g)),undefined,reject))}
 function disposeObject(o){o.traverse(child=>{if(child.geometry&&child.geometry!==capGeometry&&!Object.values(symbolGeometries).includes(child.geometry))child.geometry.dispose();if(child.material){const mats=Array.isArray(child.material)?child.material:[child.material];mats.forEach(m=>{if(m.map)m.map.dispose();m.dispose()})}})}
 function clearRoot(){while(root.children.length){const o=root.children[0];root.remove(o);disposeObject(o)}baseMesh=null}
+function symbolMaterialForTriangle(pos,i,symbolNumber,capTopZ){
+ const y0=pos.getY(i),y1=pos.getY(i+1),y2=pos.getY(i+2);
+ const z=(pos.getZ(i)+pos.getZ(i+1)+pos.getZ(i+2))/3;
+ const maxY=Math.max(y0,y1,y2);
+ if(z<=capTopZ+0.001)return 0;
+ // Ice cream is fixed-colour: brown lower scoop/body, pink icing at the top.
+ // Use the highest vertex as well as the centroid so sloping and side faces
+ // along the icing edge are included instead of leaving a pale/brown seam.
+ if(symbolNumber===5)return maxY>-0.65?2:1;
+ return 1;
+}
 function addSymbolColourGroups(g,symbolNumber){
- // The symbol STL contains the cap and raised decoration in one mesh.
- // Material 0 is always the cap. The remaining materials colour raised details.
+ // STL geometry is centred by centered(), so derive the cap-top plane from
+ // the actual model bounds rather than using the uncentred STL Z coordinate.
  g.clearGroups();g.computeBoundingBox();
  const pos=g.attributes.position;
- const capTopZ=2.25;
- const flowerCentreRadius=2.5;
+ const capTopZ=g.boundingBox.max.z-2.5;
+ g.userData={...(g.userData||{}),capTopZ};
  let runStart=0,last=-1;
  for(let i=0;i<pos.count;i+=3){
-  const x=(pos.getX(i)+pos.getX(i+1)+pos.getX(i+2))/3;
-  const y=(pos.getY(i)+pos.getY(i+1)+pos.getY(i+2))/3;
-  const z=(pos.getZ(i)+pos.getZ(i+1)+pos.getZ(i+2))/3;
-  const raised=z>capTopZ+0.001;
-  const inFlowerCentre=symbolNumber===3&&Math.hypot(x,y)<=flowerCentreRadius;
-  let materialIndex=0;
-  if(raised&&!inFlowerCentre){
-   // Ice cream keeps its two original fixed colours: pink melting top,
-   // brown lower body and stick. Other symbols use the chosen symbol colour.
-   materialIndex=symbolNumber===5?(y>0.35?2:1):1;
-  }
+  const materialIndex=symbolMaterialForTriangle(pos,i,symbolNumber,capTopZ);
   if(last===-1){last=materialIndex;runStart=i}
   else if(materialIndex!==last){g.addGroup(runStart,i-runStart,last);runStart=i;last=materialIndex}
  }
  if(last!==-1)g.addGroup(runStart,pos.count-runStart,last);
  return g;
 }
+function addCapColourOutline(sourceGeometry,capMesh,capColour){
+ // Trace only the shared boundary between the cap top and the raised bow.
+ // This gives the bow a fine cap-colour outline without colouring its face.
+ const pos=sourceGeometry.attributes.position;
+ const capTopZ=sourceGeometry.userData.capTopZ;
+ const edgeMap=new Map();
+ const pointKey=(x,y,z)=>`${x.toFixed(4)},${y.toFixed(4)},${z.toFixed(4)}`;
+ for(let i=0;i<pos.count;i+=3){
+  const cls=symbolMaterialForTriangle(pos,i,1,capTopZ);
+  const pts=[0,1,2].map(k=>[pos.getX(i+k),pos.getY(i+k),pos.getZ(i+k)]);
+  for(let e=0;e<3;e++){
+   const a=pts[e],b=pts[(e+1)%3],ka=pointKey(...a),kb=pointKey(...b),key=ka<kb?ka+'|'+kb:kb+'|'+ka;
+   const entry=edgeMap.get(key)||{a,b,classes:new Set()};entry.classes.add(cls);edgeMap.set(key,entry);
+  }
+ }
+ const coords=[];
+ for(const edge of edgeMap.values()){
+  if(edge.classes.has(0)&&edge.classes.has(1)){
+   coords.push(...edge.a.slice(0,2),edge.a[2]+.035,...edge.b.slice(0,2),edge.b[2]+.035);
+  }
+ }
+ if(!coords.length)return;
+ const lineGeometry=new THREE.BufferGeometry();lineGeometry.setAttribute('position',new THREE.Float32BufferAttribute(coords,3));
+ const outline=new THREE.LineSegments(lineGeometry,new THREE.LineBasicMaterial({color:capColour,linewidth:1,depthTest:true}));
+ outline.userData.previewPart=true;capMesh.add(outline);
+}
+
 async function loadBase(){
  status.textContent='Loading '+count+'-slot base…';modelReady=false;clearRoot();
  try{
@@ -122,21 +150,22 @@ function extrudedPart(shape,depth,color,bevel=.22){
 }
 function makeCoffeeCup3D(x,capY){
  const cup=new THREE.Group();
- // A slightly larger, genuinely raised takeaway cup with separate coloured parts.
+ // Restore the original simple cup layout: one clean black lid, one white band,
+ // and a pink heart centred on that band. Only the overall cup is enlarged slightly.
  const body=new THREE.Shape();body.moveTo(-5.8,5.1);body.lineTo(5.8,5.1);body.lineTo(4.55,-6.1);
  body.quadraticCurveTo(0,-7.25,-4.55,-6.1);body.closePath();
  cup.add(extrudedPart(body,2.15,'#B8794F',.28));
  const lid=roundedRectShape(14.2,2.05,.38);const lidMesh=extrudedPart(lid,1.25,'#292929',.18);lidMesh.position.set(0,6.15,2.0);cup.add(lidMesh);
- const lidStripe=roundedRectShape(12.6,.32,.12);const lidStripeMesh=extrudedPart(lidStripe,.22,'#F3EFE6',.05);lidStripeMesh.position.set(0,6.42,3.28);cup.add(lidStripeMesh);
- const lidFrontStripe=roundedRectShape(12.0,.28,.1);const lidFrontStripeMesh=extrudedPart(lidFrontStripe,.2,'#F3EFE6',.04);lidFrontStripeMesh.position.set(0,5.88,3.28);cup.add(lidFrontStripeMesh);
  const lidTop=roundedRectShape(11.4,.85,.28);const lidTopMesh=extrudedPart(lidTop,.55,'#292929',.12);lidTopMesh.position.set(0,7.05,2.0);cup.add(lidTopMesh);
  const band=roundedRectShape(10.1,3.0,.22);const bandMesh=extrudedPart(band,.32,'#F3EFE6',.08);bandMesh.position.set(0,-.25,2.16);cup.add(bandMesh);
- const heart=extrudedPart(heartShape(),.65,'#E9A2B2',.12);heart.scale.set(1.05,1.05,1);heart.position.set(0,-3.25,2.5);cup.add(heart);
+ const heart=extrudedPart(heartShape(),.65,'#E9A2B2',.12);heart.scale.set(1.05,1.05,1);heart.position.set(0,-.25,2.5);cup.add(heart);
+ cup.scale.setScalar(1.06);
  cup.rotation.x=-Math.PI/2;
  cup.position.set(x,capY+3.53,0);
  cup.userData.previewPart=true;
  return cup;
 }
+
 function buildPreview(){
  if(!modelReady||!baseMesh||!capGeometry)return;
  for(let i=root.children.length-1;i>=0;i--){const o=root.children[i];if(o.userData.previewPart){root.remove(o);disposeObject(o)}}
@@ -162,6 +191,19 @@ function buildPreview(){
      new THREE.MeshStandardMaterial({color:'#E7A1B5',roughness:.48})
     ];
     cap=new THREE.Mesh(geometry,materials);
+    if(stlNumber===1){
+     // Fine outline around the full raised bow in the independently selected cap colour.
+     addCapColourOutline(geometry,cap,s.capColour);
+    }
+    if(stlNumber===3){
+     // A true circular centre sits just above the flower's top surface.
+     const centre=new THREE.Mesh(
+      new THREE.CircleGeometry(2.25,96),
+      new THREE.MeshStandardMaterial({color:s.capColour,roughness:.5,side:THREE.DoubleSide})
+     );
+     centre.position.set(0,0,geometry.boundingBox.max.z+.025);
+     cap.add(centre);
+    }
    }
    else{cap=new THREE.Mesh(capGeometry,new THREE.MeshStandardMaterial({color:s.capColour,roughness:.5}));console.warn('Missing symbol geometry',s.value)}
   }else{
