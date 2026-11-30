@@ -55,38 +55,80 @@ scene.add(new THREE.HemisphereLight(0xffffff,0x88766c,2));const keyLight=new THR
 const loader=new STLLoader(),root=new THREE.Group();scene.add(root);let baseMesh=null,capGeometry=null,modelReady=false;const symbolGeometries={};
 function centered(g){const c=g.clone();c.computeVertexNormals();c.center();return c}
 function loadSTL(file){return new Promise((resolve,reject)=>loader.load(MODEL_DIR+file,g=>resolve(centered(g)),undefined,reject))}
-function disposeObject(o){if(o.geometry&&o.geometry!==capGeometry&&!Object.values(symbolGeometries).includes(o.geometry))o.geometry.dispose();if(o.material){const mats=Array.isArray(o.material)?o.material:[o.material];mats.forEach(m=>{if(m.map)m.map.dispose();m.dispose()})}}
+function disposeObject(o){o.traverse(child=>{if(child.geometry&&child.geometry!==capGeometry&&!Object.values(symbolGeometries).includes(child.geometry))child.geometry.dispose();if(child.material){const mats=Array.isArray(child.material)?child.material:[child.material];mats.forEach(m=>{if(m.map)m.map.dispose();m.dispose()})}})}
 function clearRoot(){while(root.children.length){const o=root.children[0];root.remove(o);disposeObject(o)}baseMesh=null}
-function addSymbolColourGroups(g){g.clearGroups();g.computeBoundingBox();const topZ=g.boundingBox.max.z,height=g.boundingBox.max.z-g.boundingBox.min.z,threshold=topZ-Math.max(.12,height*.035);const pos=g.attributes.position;let runStart=0,last=-1;for(let i=0;i<pos.count;i+=3){const z=(pos.getZ(i)+pos.getZ(i+1)+pos.getZ(i+2))/3;const materialIndex=z>=threshold?1:0;if(last===-1){last=materialIndex;runStart=i}else if(materialIndex!==last){g.addGroup(runStart,i-runStart,last);runStart=i;last=materialIndex}}if(last!==-1)g.addGroup(runStart,pos.count-runStart,last);return g}
+function addSymbolColourGroups(g,symbolNumber){
+ // All raised symbol surfaces use the selected symbol colour.
+ // The flower's small centre is the only area that uses the cap colour.
+ g.clearGroups();g.computeBoundingBox();
+ const pos=g.attributes.position;
+ const width=g.boundingBox.max.x-g.boundingBox.min.x;
+ const depth=g.boundingBox.max.y-g.boundingBox.min.y;
+ const flowerCentreRadius=Math.min(width,depth)*.17;
+ let runStart=0,last=-1;
+ for(let i=0;i<pos.count;i+=3){
+  const x=(pos.getX(i)+pos.getX(i+1)+pos.getX(i+2))/3;
+  const y=(pos.getY(i)+pos.getY(i+1)+pos.getY(i+2))/3;
+  const radius=Math.sqrt(x*x+y*y);
+  // Material 0 = symbol colour; material 1 = cap colour.
+  const materialIndex=(symbolNumber===3&&radius<=flowerCentreRadius)?1:0;
+  if(last===-1){last=materialIndex;runStart=i}
+  else if(materialIndex!==last){g.addGroup(runStart,i-runStart,last);runStart=i;last=materialIndex}
+ }
+ if(last!==-1)g.addGroup(runStart,pos.count-runStart,last);
+ return g;
+}
 async function loadBase(){
  status.textContent='Loading '+count+'-slot base…';modelReady=false;clearRoot();
  try{
   const tasks=[loadSTL(`base-${count}-slot.stl`),capGeometry?Promise.resolve(capGeometry):loadSTL('keycap-plain.stl')];
   for(let i=1;i<=5;i++)if(!symbolGeometries[i])tasks.push(loadSTL(`symbol-${i}.stl`));
   const loaded=await Promise.all(tasks);const baseGeo=loaded[0],capGeo=loaded[1];capGeometry=capGeo;let j=2;
-  for(let i=1;i<=5;i++)if(!symbolGeometries[i])symbolGeometries[i]=addSymbolColourGroups(loaded[j++]);
+  for(let i=1;i<=5;i++)if(!symbolGeometries[i])symbolGeometries[i]=addSymbolColourGroups(loaded[j++],i);
   baseMesh=new THREE.Mesh(baseGeo,new THREE.MeshStandardMaterial({color:baseColour,roughness:.58}));
   baseMesh.rotation.x=-Math.PI/2;root.add(baseMesh);modelReady=true;status.textContent='3D model ready';buildPreview();fitCamera();
  }catch(err){console.error(err);status.textContent='Model could not load. Check the models folder.'}
-}
-function drawCoffeeCup(ctx){
- ctx.save();ctx.translate(128,128);
- // Finalised takeaway cup artwork: brown cup, black lid and pink heart.
- ctx.beginPath();ctx.moveTo(-57,-48);ctx.lineTo(57,-48);ctx.lineTo(43,72);ctx.quadraticCurveTo(0,88,-43,72);ctx.closePath();ctx.fillStyle='#B8794F';ctx.fill();ctx.lineWidth=9;ctx.strokeStyle='#FFFFFF';ctx.stroke();
- ctx.beginPath();ctx.roundRect(-66,-67,132,24,8);ctx.fillStyle='#292929';ctx.fill();ctx.lineWidth=7;ctx.strokeStyle='#FFFFFF';ctx.stroke();
- ctx.beginPath();ctx.roundRect(-53,-79,106,15,6);ctx.fillStyle='#292929';ctx.fill();
- ctx.beginPath();ctx.moveTo(-49,-20);ctx.lineTo(49,-20);ctx.lineTo(45,19);ctx.lineTo(-45,19);ctx.closePath();ctx.fillStyle='#D49A72';ctx.fill();
- ctx.beginPath();ctx.moveTo(0,48);ctx.bezierCurveTo(-58,12,-38,-20,0,5);ctx.bezierCurveTo(38,-20,58,12,0,48);ctx.closePath();ctx.fillStyle='#E9A2B2';ctx.fill();ctx.lineWidth=4;ctx.strokeStyle='#FFFFFF';ctx.stroke();
- ctx.restore();
 }
 function makeMarkTexture(slot){
  const c=document.createElement('canvas');c.width=256;c.height=256;const ctx=c.getContext('2d');
  if(slot.type==='letter'){
   ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillStyle=slot.markColour;ctx.font='bold 166px Arial';ctx.fillText(slot.value,128,132);
- }else if(slot.value==='3'){
-  drawCoffeeCup(ctx);
  }
  const tex=new THREE.CanvasTexture(c);tex.colorSpace=THREE.SRGBColorSpace;return tex;
+}
+function roundedRectShape(width,height,radius){
+ const x=-width/2,y=-height/2,r=Math.min(radius,width/2,height/2),shape=new THREE.Shape();
+ shape.moveTo(x+r,y);shape.lineTo(x+width-r,y);shape.quadraticCurveTo(x+width,y,x+width,y+r);
+ shape.lineTo(x+width,y+height-r);shape.quadraticCurveTo(x+width,y+height,x+width-r,y+height);
+ shape.lineTo(x+r,y+height);shape.quadraticCurveTo(x,y+height,x,y+height-r);
+ shape.lineTo(x,y+r);shape.quadraticCurveTo(x,y,x+r,y);return shape;
+}
+function heartShape(){
+ const shape=new THREE.Shape();shape.moveTo(0,-2.5);
+ shape.bezierCurveTo(-1.4,-1.2,-3.1,.4,-2.7,1.9);
+ shape.bezierCurveTo(-2.3,3.5,-.6,3.7,0,2.3);
+ shape.bezierCurveTo(.6,3.7,2.3,3.5,2.7,1.9);
+ shape.bezierCurveTo(3.1,.4,1.4,-1.2,0,-2.5);return shape;
+}
+function extrudedPart(shape,depth,color,bevel=.22){
+ const geometry=new THREE.ExtrudeGeometry(shape,{depth,steps:1,bevelEnabled:true,bevelSegments:3,bevelSize:bevel,bevelThickness:bevel,curveSegments:12});
+ geometry.computeVertexNormals();
+ return new THREE.Mesh(geometry,new THREE.MeshStandardMaterial({color,roughness:.48,metalness:0}));
+}
+function makeCoffeeCup3D(x,capY){
+ const cup=new THREE.Group();
+ // A slightly larger, genuinely raised takeaway cup with separate coloured parts.
+ const body=new THREE.Shape();body.moveTo(-5.8,5.1);body.lineTo(5.8,5.1);body.lineTo(4.55,-6.1);
+ body.quadraticCurveTo(0,-7.25,-4.55,-6.1);body.closePath();
+ cup.add(extrudedPart(body,2.15,'#B8794F',.28));
+ const lid=roundedRectShape(14.2,2.05,.38);const lidMesh=extrudedPart(lid,1.25,'#292929',.18);lidMesh.position.set(0,6.15,2.0);cup.add(lidMesh);
+ const lidTop=roundedRectShape(11.4,.85,.28);const lidTopMesh=extrudedPart(lidTop,.55,'#292929',.12);lidTopMesh.position.set(0,7.05,2.0);cup.add(lidTopMesh);
+ const band=roundedRectShape(10.1,3.0,.22);const bandMesh=extrudedPart(band,.32,'#D49A72',.08);bandMesh.position.set(0,-.25,2.16);cup.add(bandMesh);
+ const heart=extrudedPart(heartShape(),.65,'#E9A2B2',.12);heart.scale.set(1.05,1.05,1);heart.position.set(0,-3.25,2.5);cup.add(heart);
+ cup.rotation.x=-Math.PI/2;
+ cup.position.set(x,capY+3.53,0);
+ cup.userData.previewPart=true;
+ return cup;
 }
 function buildPreview(){
  if(!modelReady||!baseMesh||!capGeometry)return;
@@ -102,15 +144,28 @@ function buildPreview(){
    // Symbol IDs 0,1,2,4 map to STL files 1,2,3,5 respectively.
    const stlNumber=s.value==='4'?5:Number(s.value)+1;
    const geometry=symbolGeometries[stlNumber];
-   if(geometry){const materials=[new THREE.MeshStandardMaterial({color:s.capColour,roughness:.5}),new THREE.MeshStandardMaterial({color:s.markColour,roughness:.48})];cap=new THREE.Mesh(geometry,materials)}
+   if(geometry){
+    // Use one solid material for Bow, Star and Ice cream so every triangle,
+    // including all vertical/side faces, receives the selected symbol colour.
+    // Flower keeps its two material groups: petals/raised body = symbol colour,
+    // centre = the selected cap colour.
+    if(stlNumber===3){
+     const materials=[new THREE.MeshStandardMaterial({color:s.markColour,roughness:.48}),new THREE.MeshStandardMaterial({color:s.capColour,roughness:.5})];
+     cap=new THREE.Mesh(geometry,materials);
+    }else{
+     cap=new THREE.Mesh(geometry,new THREE.MeshStandardMaterial({color:s.markColour,roughness:.48}));
+    }
+   }
    else{cap=new THREE.Mesh(capGeometry,new THREE.MeshStandardMaterial({color:s.capColour,roughness:.5}));console.warn('Missing symbol geometry',s.value)}
   }else{
    cap=new THREE.Mesh(capGeometry,new THREE.MeshStandardMaterial({color:s.capColour,roughness:.5}));
   }
   cap.rotation.x=-Math.PI/2;cap.position.set(x,capY,0);cap.userData.previewPart=true;root.add(cap);
-  if(s.type==='letter'||(s.type==='symbol'&&s.value==='3')){
+  if(s.type==='letter'){
    const texture=makeMarkTexture(s);const mark=new THREE.Mesh(new THREE.PlaneGeometry(12,12),new THREE.MeshBasicMaterial({map:texture,transparent:true,side:THREE.DoubleSide,depthWrite:false}));
    mark.rotation.x=-Math.PI/2;mark.position.set(x,capY+3.53,0);mark.userData.previewPart=true;root.add(mark);
+  }else if(s.type==='symbol'&&s.value==='3'){
+   root.add(makeCoffeeCup3D(x,capY));
   }
  }
 }
