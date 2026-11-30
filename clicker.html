@@ -36,13 +36,14 @@ const COLOURS=[
  {name:'Brown',hex:'#684332'}
 ];
 const BASE_PRICE={1:350,2:500,3:800},LETTER_PRICE=100,SYMBOL_PRICE=150;
-// Values are stable internal IDs: 0 Star, 1 Bow, 2 Flower, 3 Ice cream, 4 Coffee cup.
+// Correct mapping: Bow=symbol-1, Star=symbol-2, Flower=symbol-3,
+// Coffee cup=custom artwork, Ice cream=symbol-5.
 const SYMBOLS=[
- {name:'Star',value:'0'},
- {name:'Bow',value:'1'},
+ {name:'Bow',value:'0'},
+ {name:'Star',value:'1'},
  {name:'Flower',value:'2'},
- {name:'Ice cream',value:'3'},
- {name:'Coffee cup',value:'4',fixed:true}
+ {name:'Coffee cup',value:'3',fixed:true},
+ {name:'Ice cream',value:'4'}
 ];
 let count=1,baseColour=COLOURS[4].hex;
 let slots=[0,1,2].map((_,i)=>({capColour:COLOURS[4].hex,type:'letter',value:String.fromCharCode(65+i),markColour:COLOURS[3].hex}));
@@ -82,7 +83,7 @@ function makeMarkTexture(slot){
  const c=document.createElement('canvas');c.width=256;c.height=256;const ctx=c.getContext('2d');
  if(slot.type==='letter'){
   ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillStyle=slot.markColour;ctx.font='bold 166px Arial';ctx.fillText(slot.value,128,132);
- }else if(slot.value==='4'){
+ }else if(slot.value==='3'){
   drawCoffeeCup(ctx);
  }
  const tex=new THREE.CanvasTexture(c);tex.colorSpace=THREE.SRGBColorSpace;return tex;
@@ -97,15 +98,17 @@ function buildPreview(){
  for(let i=0;i<count;i++){
   const s=slots[i],x=(i-(count-1)/2)*spacing+capOffset;
   let cap;
-  if(s.type==='symbol'&&s.value!=='4'){
-   const geometry=symbolGeometries[Number(s.value)+1];
+  if(s.type==='symbol'&&s.value!=='3'){
+   // Symbol IDs 0,1,2,4 map to STL files 1,2,3,5 respectively.
+   const stlNumber=s.value==='4'?5:Number(s.value)+1;
+   const geometry=symbolGeometries[stlNumber];
    if(geometry){const materials=[new THREE.MeshStandardMaterial({color:s.capColour,roughness:.5}),new THREE.MeshStandardMaterial({color:s.markColour,roughness:.48})];cap=new THREE.Mesh(geometry,materials)}
    else{cap=new THREE.Mesh(capGeometry,new THREE.MeshStandardMaterial({color:s.capColour,roughness:.5}));console.warn('Missing symbol geometry',s.value)}
   }else{
    cap=new THREE.Mesh(capGeometry,new THREE.MeshStandardMaterial({color:s.capColour,roughness:.5}));
   }
   cap.rotation.x=-Math.PI/2;cap.position.set(x,capY,0);cap.userData.previewPart=true;root.add(cap);
-  if(s.type==='letter'||(s.type==='symbol'&&s.value==='4')){
+  if(s.type==='letter'||(s.type==='symbol'&&s.value==='3')){
    const texture=makeMarkTexture(s);const mark=new THREE.Mesh(new THREE.PlaneGeometry(12,12),new THREE.MeshBasicMaterial({map:texture,transparent:true,side:THREE.DoubleSide,depthWrite:false}));
    mark.rotation.x=-Math.PI/2;mark.position.set(x,capY+3.53,0);mark.userData.previewPart=true;root.add(mark);
   }
@@ -131,7 +134,7 @@ function renderControls(){
   select.value=s.value;select.onchange=()=>{s.value=select.value;renderControls();buildPreview()};
   d.querySelectorAll('[data-type]').forEach(b=>b.onclick=()=>{s.type=b.dataset.type;s.value=s.type==='letter'?'A':'0';renderControls();buildPreview()});
   const markSwatches=d.querySelector('.mark-swatches');makeSwatches(markSwatches,s.markColour,c=>{s.markColour=c;renderControls();buildPreview()});
-  if(s.type==='symbol'&&s.value==='4'){markSwatches.style.opacity='.4';markSwatches.style.pointerEvents='none'}
+  if(s.type==='symbol'&&s.value==='3'){markSwatches.style.opacity='.4';markSwatches.style.pointerEvents='none'}
   detailRoot.append(d);
  }
  const p=calculate();document.querySelector('#price').textContent='Rs. '+p.total;
@@ -143,9 +146,9 @@ document.querySelector('#applyAll').onclick=()=>{const c=slots[0].capColour;slot
 document.querySelector('#reset').onclick=fitCamera;document.querySelector('#zoomIn').onclick=()=>camera.position.multiplyScalar(.82);document.querySelector('#zoomOut').onclick=()=>camera.position.multiplyScalar(1.22);
 document.querySelector('#order').onclick=()=>{
  const p=calculate();
- const lines=slots.slice(0,count).map((s,i)=>`Slot ${i+1}: ${s.type==='letter'?'Letter '+s.value:'Symbol '+SYMBOLS.find(v=>v.value===s.value).name}\nCap colour: ${colourName(s.capColour)}\n${s.type==='letter'?'Letter':'Symbol'} colour: ${s.type==='symbol'&&s.value==='4'?'Original coffee cup colours':colourName(s.markColour)}`);
+ const lines=slots.slice(0,count).map((s,i)=>`Slot ${i+1}: ${s.type==='letter'?'Letter '+s.value:'Symbol '+SYMBOLS.find(v=>v.value===s.value).name}\nCap colour: ${colourName(s.capColour)}\n${s.type==='letter'?'Letter':'Symbol'} colour: ${s.type==='symbol'&&s.value==='3'?'Original coffee cup colours':colourName(s.markColour)}`);
  const msg=`Hello She3DPrints! I would like to order a custom clicker.\n\nBase: ${count} slot(s)\nBase colour: ${colourName(baseColour)}\n\n${lines.join('\n\n')}\n\nBase price: Rs. ${BASE_PRICE[count]}\nLetters: ${p.letters} × Rs. ${LETTER_PRICE}\nSymbols: ${p.symbols} × Rs. ${SYMBOL_PRICE}\nTOTAL: Rs. ${p.total}`;
- window.open('https://wa.me/'+WHATSAPP_NUMBER+'?text='+encodeURIComponent(msg),'_blank');
+ window.open('https://wa.me/'+94755227557+'?text='+encodeURIComponent(msg),'_blank');
 };
 function resize(){const w=canvas.clientWidth,h=canvas.clientHeight;renderer.setSize(w,h,false);camera.aspect=w/h;camera.updateProjectionMatrix()}
 new ResizeObserver(resize).observe(canvas);
