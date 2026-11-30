@@ -58,20 +58,22 @@ function loadSTL(file){return new Promise((resolve,reject)=>loader.load(MODEL_DI
 function disposeObject(o){o.traverse(child=>{if(child.geometry&&child.geometry!==capGeometry&&!Object.values(symbolGeometries).includes(child.geometry))child.geometry.dispose();if(child.material){const mats=Array.isArray(child.material)?child.material:[child.material];mats.forEach(m=>{if(m.map)m.map.dispose();m.dispose()})}})}
 function clearRoot(){while(root.children.length){const o=root.children[0];root.remove(o);disposeObject(o)}baseMesh=null}
 function addSymbolColourGroups(g,symbolNumber){
- // All raised symbol surfaces use the selected symbol colour.
- // The flower's small centre is the only area that uses the cap colour.
+ // The symbol STL contains BOTH the cap body and the raised decoration.
+ // STL Z is the height axis before the preview rotates the model onto the base.
+ // Faces at/below the cap top stay cap-coloured; raised faces use symbol colour.
  g.clearGroups();g.computeBoundingBox();
  const pos=g.attributes.position;
- const width=g.boundingBox.max.x-g.boundingBox.min.x;
- const depth=g.boundingBox.max.y-g.boundingBox.min.y;
- const flowerCentreRadius=Math.min(width,depth)*.17;
+ const capTopZ=2.25; // measured from the supplied symbol STL meshes
+ const flowerCentreRadius=2.5;
  let runStart=0,last=-1;
  for(let i=0;i<pos.count;i+=3){
   const x=(pos.getX(i)+pos.getX(i+1)+pos.getX(i+2))/3;
   const y=(pos.getY(i)+pos.getY(i+1)+pos.getY(i+2))/3;
-  const radius=Math.sqrt(x*x+y*y);
-  // Material 0 = symbol colour; material 1 = cap colour.
-  const materialIndex=(symbolNumber===3&&radius<=flowerCentreRadius)?1:0;
+  const z=(pos.getZ(i)+pos.getZ(i+1)+pos.getZ(i+2))/3;
+  const raised=z>capTopZ+0.001;
+  const inFlowerCentre=symbolNumber===3&&Math.hypot(x,y)<=flowerCentreRadius;
+  // Material 0 = independently selected cap colour; material 1 = symbol colour.
+  const materialIndex=raised&&!inFlowerCentre?1:0;
   if(last===-1){last=materialIndex;runStart=i}
   else if(materialIndex!==last){g.addGroup(runStart,i-runStart,last);runStart=i;last=materialIndex}
  }
@@ -145,16 +147,15 @@ function buildPreview(){
    const stlNumber=s.value==='4'?5:Number(s.value)+1;
    const geometry=symbolGeometries[stlNumber];
    if(geometry){
-    // Use one solid material for Bow, Star and Ice cream so every triangle,
-    // including all vertical/side faces, receives the selected symbol colour.
-    // Flower keeps its two material groups: petals/raised body = symbol colour,
-    // centre = the selected cap colour.
-    if(stlNumber===3){
-     const materials=[new THREE.MeshStandardMaterial({color:s.markColour,roughness:.48}),new THREE.MeshStandardMaterial({color:s.capColour,roughness:.5})];
-     cap=new THREE.Mesh(geometry,materials);
-    }else{
-     cap=new THREE.Mesh(geometry,new THREE.MeshStandardMaterial({color:s.markColour,roughness:.48}));
-    }
+    // The STL includes the cap and raised symbol as one mesh. Keep them on
+    // separate materials so changing either swatch never recolours the other.
+    // The flower centre is grouped with the cap; all petals and their side walls
+    // are grouped with the symbol.
+    const materials=[
+     new THREE.MeshStandardMaterial({color:s.capColour,roughness:.5}),
+     new THREE.MeshStandardMaterial({color:s.markColour,roughness:.48})
+    ];
+    cap=new THREE.Mesh(geometry,materials);
    }
    else{cap=new THREE.Mesh(capGeometry,new THREE.MeshStandardMaterial({color:s.capColour,roughness:.5}));console.warn('Missing symbol geometry',s.value)}
   }else{
@@ -203,7 +204,7 @@ document.querySelector('#order').onclick=()=>{
  const p=calculate();
  const lines=slots.slice(0,count).map((s,i)=>`Slot ${i+1}: ${s.type==='letter'?'Letter '+s.value:'Symbol '+SYMBOLS.find(v=>v.value===s.value).name}\nCap colour: ${colourName(s.capColour)}\n${s.type==='letter'?'Letter':'Symbol'} colour: ${s.type==='symbol'&&s.value==='3'?'Original coffee cup colours':colourName(s.markColour)}`);
  const msg=`Hello She3DPrints! I would like to order a custom clicker.\n\nBase: ${count} slot(s)\nBase colour: ${colourName(baseColour)}\n\n${lines.join('\n\n')}\n\nBase price: Rs. ${BASE_PRICE[count]}\nLetters: ${p.letters} × Rs. ${LETTER_PRICE}\nSymbols: ${p.symbols} × Rs. ${SYMBOL_PRICE}\nTOTAL: Rs. ${p.total}`;
- window.open('https://wa.me/'+94755227557+'?text='+encodeURIComponent(msg),'_blank');
+ window.open('https://wa.me/'+WHATSAPP_NUMBER+'?text='+encodeURIComponent(msg),'_blank');
 };
 function resize(){const w=canvas.clientWidth,h=canvas.clientHeight;renderer.setSize(w,h,false);camera.aspect=w/h;camera.updateProjectionMatrix()}
 new ResizeObserver(resize).observe(canvas);
